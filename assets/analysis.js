@@ -2,7 +2,10 @@
  *
  *   언제 몰렸나 · 무엇이 몰렸나 · 누가 받았나 · 어디로 들어왔나 · 무슨 말이 늘었나.
  *   건수·처리상태·시간대·유형 상위(조회 보기)와 예측·재현오차(예측 페이지)는 반복하지 않는다.
- *   급증 기준은 suggest.js 의 sgAgg / sgRuns 를 그대로 쓴다. 본문은 제목만 읽는다.
+ *   급증 기준은 suggest.js 의 sgAgg / sgRuns 를 그대로 쓴다.
+ *   키워드는 질문(고객이 쓴 말)에서 뽑는다. 제목은 접수자가 붙인 요약이라
+ *   '승차권 환불 문의'처럼 같은 말이 반복되고, 고객이 실제로 무엇을
+ *   말했는지(입석·대기열·출입문)는 질문에만 있다. 반복 민원 묶음만 제목을 쓴다.
  */
 (function(){
 'use strict';
@@ -115,7 +118,7 @@ function renderBrief(C, depts, rise){
   } else {
     li.push(`이 기간에는 2일 이상 이어진 급증 구간이 없습니다 (기준: 일별 중앙값 ${nf(AGG.med)}건 × 1.3).`);
   }
-  if (rise && rise[0]) li.push(`최근 4주에 가장 늘어난 제목 키워드는 <b>${esc(rise[0].w)}</b>입니다 (${rise[0].label}).`);
+  if (rise && rise[0]) li.push(`최근 4주에 가장 늘어난 질문 키워드는 <b>${esc(rise[0].w)}</b>입니다 (${rise[0].label}).`);
   $('an-brief').innerHTML = li.map(x => `<li>${x}</li>`).join('');
 }
 
@@ -372,7 +375,7 @@ function buildActions(C, depts, rise, M){
   // ⑥ 새로 뜨는 말 → 원인 확인
   (rise || []).slice(0, 1).forEach(x => {
     const r1 = addDays(C.b, -27);
-    const rs = C.rows.filter(r => day(r['등록일']) >= r1 && words(r['제목']).includes(x.w));
+    const rs = C.rows.filter(r => day(r['등록일']) >= r1 && qWords(r).includes(x.w));
     A.push({ p:3, tag:'새 이슈', go:'an-sec-kw',
       num: `'${esc(x.w)}' <s>${nf(x.p)}</s> → <b>${nf(x.v)}</b>`,
       head:'샘플 민원을 읽고 원인 확인',
@@ -503,26 +506,55 @@ function renderCh(C){
   }).join('');
 }
 
-/* ── 제목 키워드 ────────────────────────────────────────────────────
-   제목만 읽는다. 마스킹 토큰(<이름_1> 등)은 지우고, 어절 끝 조사를 떼어 센다. */
-const STOP = new Set(['요청','문의','요청합니다','신고합니다','않았습니다','적용되지','합니다','있습니다','했습니다',
-  '바랍니다','부탁드립니다','관련','건','등','중','및','대한','때문에','상태','기준','단계','시간','불가']);
+/* ── 질문 키워드 ────────────────────────────────────────────────────
+   고객이 쓴 질문에서 뽑는다. 질문은 문장이라 제목보다 걸러낼 것이 많다.
+     · 마스킹 토큰과 그 뒤에 붙은 말 — '<이름_1>이고' 는 통째로 뺀다
+     · 가린 값 앞의 항목 이름 — '연락처', '예약번호' 는 민원 내용이 아니다
+     · 서술어 — '놓쳤습니다', '알려주세요', '탔는데' 같은 말끝
+     · 조사 — '주말에도' → '주말', 한 글자+조사('표를')는 뺀다
+   tools/keywords.py 가 같은 규칙으로 질문키워드 열을 미리 만든다.
+   규칙을 바꾸면 두 곳을 같이 고치고 build_slim.py 를 다시 돌린다. */
+const STOP = new Set(('요청 문의 요청합니다 신고합니다 않았습니다 적용되지 합니다 있습니다 했습니다 '
+  + '바랍니다 부탁드립니다 관련 건 등 중 및 대한 때문에 상태 기준 단계 시간 불가 '
+  + '연락처 예약번호 생년월일 회원번호 예금주 주소 이름 계좌번호 휴대전화 전화번호 이메일 차량번호 카드번호 '
+  + '저는 제가 저희 전부 같은 다른 다음 직전 넘게 잘못 특정 민원인 정보 없이 확인 연락 문자 분이 이라고 이고 '
+  + '서서 차서 너무 정말 매우 많이 계속 다시 아직 그냥 이게 그게 대신 바로 혹시 진짜 항상 자주 '
+  + '이번 지난 오늘 어제 내일 어떻게 왜 언제 '
+  // 누가 탔는지는 민원 내용이 아니다 — 무엇이 문제였는지만 센다
+  + '어머니 아버지 부모님 할머니 할아버지 아들 딸 남편 아내 가족 동생 친구 일행').split(' '));
 const KEEP1 = new Set(['설','앱']);
-const JOSA = /(에서|으로|에게|까지|부터|이요|이|가|을|를|은|는|에|의|로|도|과|와)$/;
-function words(title){
+const JOSA = /(에서도|에게도|으로도|까지도|에서는|으로는|부터는|이라도|에도|에는|이나|라도|처럼|보다|한테|에서|으로|에게|까지|부터|이요|만|이|가|을|를|은|는|에|의|로|도|과|와)$/;
+const JOSA2 = /^.(이|가|을|를|은|는|에|도)$/;
+const PRED = /(습니다|니다|세요|어요|아요|해요|네요|나요|가요|까요|지요|는데|은데|인데|지만|어서|아서|여서|해서|셔서|쳐서|려고|으려|드리려|으니|니까|이라|이었|였고|었고|았고|했고|떴고|되고|하고|두고|주고|하면|으면|시면|해야|어야|아야|여야|셔야|있어|없어|않아|않고|되어|돼서|됐다|었다|았다|있다|없다|된다|한다|고요|다고|라고|인지|는지|하지|히지|좋지|않지|추운|와서|출발하|돌아오|놓칠|내릴|해|워|춰|져|혀|어)$/;
+const UNIT = /^[0-9]+(분|시간|일|원|명|번|호|시|개|장)$/;
+function words(text){
   const out = [];
-  for (let w of (title || '').replace(/<[^>]*>/g, ' ').replace(/[^\p{L}\p{N}\-]+/gu, ' ').split(/\s+/)){
-    if (!w) continue;
-    if (w.length > 2) w = w.replace(JOSA, '');
-    if (STOP.has(w) || /^\d+$/.test(w)) continue;
+  const t = (text || '').replace(/<[^<>]*>[^\s<]*/g, ' ').replace(/[^\p{L}\p{N}\-]+/gu, ' ');
+  for (let w of t.split(/\s+/)){
+    if (!w || PRED.test(w) || JOSA2.test(w)) continue;
+    if (w.length > 2 && !w.endsWith('마을')) w = w.replace(JOSA, '');
+    if (PRED.test(w) || /(하|아)$/.test(w)) continue;
+    if (STOP.has(w) || /^[0-9]+$/.test(w) || UNIT.test(w)) continue;
     if (w.length < 2 && !KEEP1.has(w)) continue;
     out.push(w);
   }
   return out;
 }
+/* 기본 데이터는 미리 뽑은 열을 쓴다. CSV 로 추가한 행은 질문이 있으면 여기서 뽑고,
+   질문 열이 없는 파일이면 제목으로 대신한다. */
+const QK = new WeakMap();
+function qWords(r){
+  let v = QK.get(r);
+  if (!v){
+    v = r['질문키워드'] != null ? r['질문키워드'].split(' ').filter(Boolean)
+      : [...new Set(words(r['질문'] || r['제목']))];
+    QK.set(r, v);
+  }
+  return v;
+}
 function kwCount(rows){
   const m = new Map();
-  for (const r of rows) for (const w of new Set(words(r['제목']))) m.set(w, (m.get(w) || 0) + 1);
+  for (const r of rows) for (const w of qWords(r)) m.set(w, (m.get(w) || 0) + 1);
   return m;
 }
 function renderKw(C){

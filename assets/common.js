@@ -46,7 +46,7 @@ function status(r){
 }
 
 /* RFC4180 — 질문·답변 본문에 쉼표와 줄바꿈이 들어있어 따옴표 처리가 필수다 */
-function parseCSV(text){
+function parseRecords(text){
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   const rows = []; let row = [], f = '', q = false;
   for (let i = 0; i < text.length; i++){
@@ -60,10 +60,41 @@ function parseCSV(text){
     else if (c !== '\r') f += c;
   }
   if (f.length || row.length){ row.push(f); rows.push(row); }
-  if (!rows.length) return [];
-  const head = rows[0].map(h => h.trim());
-  return rows.slice(1).filter(r => r.length > 1)
-    .map(r => { const o = {}; head.forEach((h, i) => o[h] = (r[i] ?? '').trim()); return o; });
+  return rows;
+}
+
+/* 열 이름 정리 — 엑셀(xlsx)에서 CSV 로 내보내면 열 이름이 그대로 오지 않는다.
+   셀 안 줄바꿈('처리\n부서'), 앞뒤·중간 공백, 줄바꿈 없는 공백(NBSP),
+   눈에 안 보이는 BOM·ZWSP 가 섞인다. 화면의 열 이름에는 공백이 없으므로
+   공백류를 전부 지우고 비교한다. */
+function normHead(h){
+  return String(h == null ? '' : h).replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]+/g, '');
+}
+
+/* 제목 행 찾기 — 엑셀 시트 위쪽의 표 제목('민원 목록 2026.11')이나 빈 줄이
+   CSV 첫 줄로 따라 나온다. 그 줄을 열 이름으로 읽으면 모든 열이 '없다'가 된다.
+   앞쪽 20줄 안에서 아는 열 이름이 가장 많이 나오는 줄을 제목 행으로 본다. */
+function findHeader(rows){
+  const known = new Set(COLS);
+  let best = -1, bestHit = 0;
+  for (let i = 0; i < Math.min(rows.length, 20); i++){
+    const hit = rows[i].filter(c => known.has(normHead(c))).length;
+    if (hit > bestHit){ best = i; bestHit = hit; }
+  }
+  if (bestHit >= 3) return best;
+  return rows.findIndex(r => r.some(c => c.trim() !== ''));   // 모르는 열뿐이면 첫 비어있지 않은 줄
+}
+
+function parseCSV(text){
+  const rows = parseRecords(text);
+  const at = rows.length ? findHeader(rows) : -1;
+  if (at < 0){ const out = []; out.headAt = 1; return out; }
+  const head = rows[at].map(normHead);
+  const out = rows.slice(at + 1)
+    .filter(r => r.length > 1 && r.some(c => c.trim() !== ''))   // 엑셀이 남기는 ',,,,' 빈 줄
+    .map(r => { const o = {}; head.forEach((h, i) => { if (h) o[h] = (r[i] ?? '').trim(); }); return o; });
+  out.headAt = at + 1;          // 제목 행이 몇 번째 줄인지 — 오류 위치를 알려줄 때 쓴다
+  return out;
 }
 function toCSV(rows, cols){
   const q = v => { v = v == null ? '' : String(v);

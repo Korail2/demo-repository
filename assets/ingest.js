@@ -18,6 +18,13 @@
  *   IndexedDB. 용량이 커서 수만 행도 들어간다. 더블클릭(file://)으로 열면
  *   브라우저가 막는 경우가 있는데, 그때는 이번 세션에만 들고 있다가
  *   창을 닫으면 사라진다 — 화면에 그렇게 적는다.
+ *
+ * 엑셀에서 내보낸 CSV
+ *   xlsx 를 엑셀의 'CSV(쉼표로 분리)'로 저장하면 UTF-8 이 아니라 CP949 로
+ *   저장되고, 표 위쪽 제목 줄과 셀 안 줄바꿈이 열 이름과 함께 따라온다.
+ *   예전에는 이 파일의 열 이름을 하나도 읽지 못해 '필요한 열이 없습니다'로
+ *   거절했다. 이제는 인코딩을 먼저 가리고(UTF-8 → CP949), 제목 행을 찾아
+ *   열 이름을 정리한 뒤(common.js parseCSV), 날짜 표기를 맞춘다.
  */
 const Ingest = (function (){
 
@@ -121,6 +128,8 @@ const Ingest = (function (){
     if (!rows.length) return '행이 하나도 없습니다.';
     const have = Object.keys(rows[0]);
     const miss = REQUIRED.filter(c => !have.includes(c));
+    if (miss.length === REQUIRED.length)
+      return '열 이름을 하나도 찾지 못했습니다. 첫 줄(또는 표 제목 아래 줄)에 접수번호·민원유형 같은 열 이름이 있는지 확인해 주세요.';
     if (miss.length) return `필요한 열이 없습니다 — ${miss.join(', ')}`;
     return null;
   }
@@ -136,7 +145,7 @@ const Ingest = (function (){
     return out;
   }
 
-  function scan(rows){
+  function scan(rows, headAt){
     const hits = new Map();
     rows.forEach((r, i) => {
       for (const col of SCAN_COLS){
@@ -148,7 +157,7 @@ const Ingest = (function (){
           if (!re.test(t)) continue;
           if (!hits.has(name)) hits.set(name, []);
           const at = hits.get(name);
-          if (at.length < 3) at.push(i + 2);     // 헤더가 1행
+          if (at.length < 3) at.push(i + 1 + (headAt || 1));   // 제목 행 다음 줄부터
         }
       }
     });
@@ -161,8 +170,39 @@ const Ingest = (function (){
       const fr = new FileReader();
       fr.onload = () => res(fr.result);
       fr.onerror = () => rej(fr.error);
-      fr.readAsText(file, 'utf-8');
+      fr.readAsArrayBuffer(file);
     });
+  }
+
+  /* UTF-8 로 읽어 보고, 깨지면 CP949(엑셀 기본 CSV)로 읽는다.
+     UTF-8 로 틀린 바이트가 하나라도 있으면 fatal 이 오류를 낸다 —
+     깨진 글자(�)가 섞인 채로 열 이름 검사까지 가지 않게 한다. */
+  function decode(buf){
+    const b = new Uint8Array(buf);
+    try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), enc: 'UTF-8' }; }
+    catch (e){ /* 다음 후보 */ }
+    try { return { text: new TextDecoder('euc-kr', { fatal: true }).decode(b), enc: 'CP949' }; }
+    catch (e){ return null; }
+  }
+
+  /* 날짜 표기 맞추기 — 엑셀은 저장할 때 화면에 보이는 모양으로 쓴다.
+     '2026-09-01 8:05', '2026/9/1', '2026.09.01 08:05:00' 을 모두
+     '2026-09-01 08:05:00' 꼴로 바꾼다. 날짜만 있으면 날짜만 둔다. */
+  const DATE_COLS = ['등록일', '접수일', '처리기한', '완료일'];
+  const DT = /^(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})\.?(?:\s+(?:(오전|오후)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
+  const p2 = v => String(v).padStart(2, '0');
+  function normDate(v){
+    const m = DT.exec(v || '');
+    if (!m) return v;
+    const d = `${m[1]}-${p2(m[2])}-${p2(m[3])}`;
+    if (m[5] == null) return d;
+    let h = +m[5];
+    if (m[4] === '오후' && h < 12) h += 12;
+    if (m[4] === '오전' && h === 12) h = 0;
+    return `${d} ${p2(h)}:${m[6]}:${p2(m[7] || 0)}`;
+  }
+  function fixDates(rows){
+    for (const r of rows) for (const c of DATE_COLS) if (r[c]) r[c] = normDate(r[c]);
   }
 
   /* 파일 하나를 받아 검사하고, 통과하면 저장한다.
@@ -175,20 +215,26 @@ const Ingest = (function (){
       return { ok: false, error: `파일이 너무 큽니다 (${(file.size / 1048576).toFixed(1)}MB). `
         + `${MAX_BYTES / 1048576}MB 까지만 받습니다. 이보다 크면 서버 구성이 필요합니다.` };
 
-    let rows;
-    try { rows = parseCSV(await readFile(file)); }
-    catch (e){ return { ok: false, error: 'CSV 를 읽지 못했습니다. UTF-8 로 저장된 파일인지 확인해 주세요.' }; }
+    let rows, dec;
+    try {
+      dec = decode(await readFile(file));
+      if (!dec) return { ok: false, error: '글자를 읽지 못했습니다. 엑셀에서 「CSV UTF-8(쉼표로 분리)」로 다시 저장해 주세요.' };
+      rows = parseCSV(dec.text);
+    }
+    catch (e){ return { ok: false, error: 'CSV 를 읽지 못했습니다. 파일이 열려 있거나 손상되지 않았는지 확인해 주세요.' }; }
 
     const colErr = checkColumns(rows);
-    if (colErr) return { ok: false, error: colErr };
+    if (colErr) return { ok: false, error: colErr, enc: dec.enc };
+    fixDates(rows);
 
-    const leaks = scan(rows);
+    const leaks = scan(rows, rows.headAt);
     if (leaks.length)
-      return { ok: false, leaks,
+      return { ok: false, leaks, enc: dec.enc,
                error: '마스킹을 통과하지 않은 것으로 보입니다. 받지 않았습니다.' };
 
+    rows = rows.slice();          // headAt 표시를 떼고 행만 저장한다
     await append(rows);
-    return { ok: true, added: rows.length, rows, memOnly };
+    return { ok: true, added: rows.length, rows, memOnly, enc: dec.enc };
   }
 
   /* 전부 비우기 — 더한 것을 지우고 기본 더미도 읽지 않게 한다. */
@@ -199,5 +245,5 @@ const Ingest = (function (){
 
   return { load, addFile, clear, wipeAll,
            baseHidden, restoreBase: () => setBaseHidden(false),
-           isMemOnly: () => memOnly, REQUIRED };
+           isMemOnly: () => memOnly, REQUIRED, normDate };
 })();

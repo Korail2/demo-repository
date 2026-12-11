@@ -40,8 +40,10 @@ LABEL = re.compile(r"\[([가-힣A-Za-z]{2,10})\]")
 
 
 def read(path):
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+    # 원본은 엑셀에서 내보낸 CSV 일 수 있다 — pii_mask.py 와 같은 방법으로 읽는다
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pii_mask import read_rows
+    return read_rows(path)
 
 
 def kinds(text: str) -> Counter:

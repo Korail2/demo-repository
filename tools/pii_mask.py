@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 import random
@@ -976,6 +977,47 @@ def build(rnd: random.Random, base: datetime, seq: int) -> dict:
 # 서브커맨드
 # ======================================================================
 
+def read_rows(path: str) -> List[dict]:
+    """CSV 를 읽는다. 엑셀(xlsx)에서 내보낸 파일도 열 이름을 제대로 읽는다.
+
+    엑셀의 'CSV(쉼표로 분리)'는 UTF-8 이 아니라 CP949 로 저장하고, 시트 위쪽
+    표 제목 줄·빈 줄과 셀 안 줄바꿈('처리\\n부서')을 그대로 내보낸다. 예전에는
+    열 이름을 하나도 맞추지 못해 모든 열을 '정책에 없는 컬럼'으로 보고 중단했다.
+      1) UTF-8(BOM 포함)로 읽고, 틀린 바이트가 있으면 CP949 로 다시 읽는다
+      2) 앞 20줄 안에서 아는 열 이름이 가장 많은 줄을 제목 행으로 본다
+      3) 열 이름의 공백·줄바꿈·NBSP·ZWSP 를 지운다
+    assets/common.js 의 parseCSV 와 같은 규칙이다.
+    """
+    raw = open(path, "rb").read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp949")
+        print(f"[알림] {os.path.basename(path)} — UTF-8 이 아니어서 CP949(엑셀 기본 CSV)로 읽었습니다.",
+              file=sys.stderr)
+    recs = list(csv.reader(io.StringIO(text, newline="")))
+    norm = lambda h: re.sub(r"[\s\u00a0\u200b-\u200d\u2060\ufeff]+", "", h or "")
+    known = set(COLUMNS)
+    best, best_hit = -1, 0
+    for i, rec in enumerate(recs[:20]):
+        hit = sum(norm(c) in known for c in rec)
+        if hit > best_hit:
+            best, best_hit = i, hit
+    if best_hit < 3:
+        best = next((i for i, rec in enumerate(recs) if any(c.strip() for c in rec)), -1)
+    if best < 0:
+        return []
+    if best > 0:
+        print(f"[알림] 제목 행을 {best + 1}번째 줄에서 찾았습니다. 위쪽 {best}줄은 건너뜁니다.", file=sys.stderr)
+    head = [norm(h) for h in recs[best]]
+    rows = []
+    for rec in recs[best + 1:]:
+        if not any(c.strip() for c in rec):
+            continue                                   # 엑셀이 남기는 ',,,,' 빈 줄
+        rows.append({h: (rec[i] if i < len(rec) else "") for i, h in enumerate(head) if h})
+    return rows
+
+
 def _write_csv(path: str, cols: List[str], rows: List[dict]) -> None:
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=cols)
@@ -999,8 +1041,7 @@ def cmd_mask(args: argparse.Namespace) -> int:
     t = Transformer(id_mode=args.id_mode, date_mode=args.date_mode, salt=args.salt,
                     all_dates=args.all_dates, mode=args.mask_mode,
                     failsafe=not args.no_failsafe)
-    with open(args.input, encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows = read_rows(args.input)
     if not rows:
         print("입력이 비어 있습니다.", file=sys.stderr)
         return 1
@@ -1075,8 +1116,7 @@ AUDIT_PATTERNS = [
 
 def cmd_audit(args: argparse.Namespace) -> int:
     """마스킹 결과물을 독립적으로 재검사한다. 마스커 자신을 믿지 않는 교차 검증."""
-    with open(args.input, encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows = read_rows(args.input)
     cols = args.columns.split(",") if args.columns else TEXT_FIELDS
     cols = [c for c in cols if rows and c in rows[0]]
     hits: List[str] = []

@@ -237,7 +237,7 @@ img{max-width:100%}
         <tbody id="an-chs"></tbody></table></div>
     </section>
     <section class="card" id="an-sec-kw">
-      <div class="card-hd"><h3>제목 키워드</h3><span class="sp"></span><span class="sub">마스킹 토큰·불용어 제외</span></div>
+      <div class="card-hd"><h3>질문 키워드</h3><span class="sp"></span><span class="sub">고객이 쓴 질문 기준 · 마스킹 토큰·불용어 제외</span></div>
       <div class="card-bd">
         <div class="kwcols">
           <div><h4>많이 나온 말</h4><div class="rank" id="an-kw-top"></div></div>
@@ -248,7 +248,7 @@ img{max-width:100%}
   </div>
 
   <section class="card"><div class="card-bd"><p class="hint" style="margin:0">
-    이 화면은 마스킹을 통과한 <code>data/masked_seasonal.csv</code>의 <b>집계만</b> 보여줍니다. 본문 중에서는 <b>제목만</b> 읽고 질문·답변은 읽지 않으며, 제목의 <span class="tok">&lt;이름_1&gt;</span> 같은 토큰은 키워드에서 뺍니다.
+    이 화면은 마스킹을 통과한 <code>data/masked_seasonal.csv</code>의 <b>집계만</b> 보여줍니다. 키워드는 고객이 직접 쓴 <b>질문</b>에서 뽑고(제목은 접수자가 요약한 말이라 실제 표현과 다릅니다), 답변은 읽지 않습니다. <span class="tok">&lt;이름_1&gt;</span> 같은 토큰과 그 뒤에 붙은 말, '연락처'·'예약번호'처럼 가린 값 앞에 오는 항목 이름은 키워드에서 뺍니다. 키워드는 미리 뽑아 둔 <code>질문키워드</code> 열을 쓰므로 질문 본문을 받지 않습니다.
     한 칸의 건수가 5건 미만이면 숫자 대신 <code>&lt;5</code>로 표시합니다 — 작은 칸은 마스킹을 해도 특정 건을 가리키는 단서가 될 수 있습니다.
     운영계에서는 이 화면의 조회도 접속기록(제8조) 대상입니다.
   </p></div></section>
@@ -755,6 +755,7 @@ $('dm-file').onchange = async e => {
   }
   try { sessionStorage.setItem(DM_MSG, JSON.stringify(
     { kind: 'good', text: `${esc(f.name)} — ${nf(r.added)}행을 추가했습니다.`
+      + (r.enc === 'CP949' ? ' 엑셀 기본 CSV(CP949)로 저장된 파일이라 그 인코딩으로 읽었습니다.' : '')
       + (r.memOnly ? ' 이 브라우저가 저장소를 막아 두어, 창을 닫으면 사라집니다.' : '') })); } catch (e2){}
   location.reload();
 };
