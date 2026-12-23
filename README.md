@@ -83,8 +83,10 @@ tools/
 
 엑셀의 'CSV(쉼표로 분리)'는 CP949 로 저장되고, 표 위쪽 제목 줄과 셀 안 줄바꿈이 열 이름과 함께 따라온다.
 `tools/pii_mask.py` 와 화면의 **CSV 추가**는 둘 다 인코딩을 먼저 가리고(UTF-8 → CP949),
-앞 20줄 안에서 제목 행을 찾아 열 이름의 공백·줄바꿈을 지운 뒤 읽는다. CSV 추가는 날짜 표기
-(`2026/9/1 8:05`, `2026.09.01`)도 `2026-09-01 08:05:00` 꼴로 맞춘다.
+앞 20줄 안에서 제목 행을 찾아 열 이름의 공백·줄바꿈을 지운 뒤 읽는다. 날짜 표기
+(`2026/9/1 8:05`, `2026.09.01`, `2026. 9. 1. 오후 3:05`, `2026년 9월 1일`)도 둘 다 `2026-09-01 08:05:00` 꼴로 맞춘다.
+맞추지 않으면 마스킹이 날짜를 읽지 못해 `--date-mode hour` 에서도 등록일이 형식 문자열로 바뀌고,
+그 행은 기간 조회·예측에서 모두 빠진다. 그래도 읽지 못한 등록일이 있으면 마스킹이 건수를 알려 준다.
 
 ### 화면을 고칠 때
 
@@ -147,6 +149,8 @@ python3 tools/pii_mask.py mask \
     -i seasonal_raw.csv -o data/masked_seasonal.csv \
     --id-mode surrogate --date-mode hour --all-dates \
     --quarantine review.csv --mapping map.jsonl
+
+#    review.csv 첫 열 '검토사유'에 왜 격리됐는지 적힌다. 끝나면 가린 항목별 건수를 출력한다.
 
 # 3) 교차 검증 — 마스커와 무관한 정규식으로 재검사
 python3 tools/pii_mask.py audit data/masked_seasonal.csv

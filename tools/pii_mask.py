@@ -118,6 +118,12 @@ NAME_STOP = {
     "편성", "운송", "약관", "조건", "변동", "지급", "보상", "규정", "확보", "내선",
     "가입", "주차장", "명찰", "창구", "매표소", "시간표", "홈페이지", "업데이트",
     "계정", "로그인", "결제", "승인", "청구", "자동", "취소분", "중복", "회신", "요청",
+    # 1.4.0 — 이름 문맥 규칙을 넓히면서 검증 문장으로 확인한 오탐 (성씨로 시작하는 일반 명사)
+    "반말", "동반자", "동행자", "문의자", "작성자", "요청자", "발신자", "일행", "가족",
+    "고객님", "승객", "손님", "역무원", "승무원", "기관사", "기장", "팀장", "매니저",
+    "유선", "전화", "통화", "방송", "안내문", "공지", "사과", "감사", "칭찬", "불만",
+    "위해", "위한", "대해", "대한", "통해", "인해", "정말", "이미", "이제", "조금", "계속", "모든",
+    "남편", "아내", "부모", "유모차", "공간", "한국", "한국철도", "공단", "기차", "전철", "지하철",
 }
 
 # 어미·조사 파편 — 이름 2~3음절에 섞여 들어오면 이름이 아니다
@@ -130,6 +136,20 @@ CONTACT_LABELS = {"휴대전화", "유선전화", "안심번호", "이메일", "
 
 TITLES = (r"고객님|귀하|사모님|선생님|기사님|역장님|사장님|과장님|부장님|차장님|대리님|"
           r"팀장님|실장님|대표님|회원님|주임님|매니저님|님|씨|군|양|과장|부장|차장|대리|주임|교사")
+
+# 1.4.0 — 이름 문맥 규칙에 쓰는 호칭·역할어
+HONORIFIC = (r"고객님|승객님|손님|선생님|기사님|역장님|사장님|과장님|부장님|차장님|대리님|"
+             r"팀장님|실장님|대표님|회원님|주임님|매니저님|님|씨")
+ROLE_AFTER = (r"고객|승객|손님|회원|역무원|승무원|직원|기사|기장|기관사|역장|팀장|과장|대리|주임|"
+              r"매니저|선생|학생|어린이|드림|올림|배상")
+ROLE_BEFORE = (r"아들|딸|남편|아내|와이프|어머니|아버지|엄마|아빠|어머님|아버님|부모님|동생|형|누나|언니|오빠|"
+               r"할머니|할아버지|손자|손녀|자녀|조카|친구|일행|동반자|동행자|보호자|문의자|작성자|요청자|"
+               r"역무원|승무원|직원|기사|기장|기관사|역장|팀장|매니저|안내원|청소원|미화원")
+ROMAN_SUR = (r"Kim|Lee|Park|Choi|Jung|Jeong|Kang|Cho|Jo|Yoon|Yun|Jang|Chang|Lim|Han|Oh|Seo|Shin|"
+             r"Kwon|Hwang|Ahn|Song|Yoo|Hong|Moon|Yang|Son|Bae|Baek|Heo|Nam|Noh|Kwak|Sung|"
+             r"Cha|Joo|Woo|Koo|Min|Ryu|Jeon|Chun|Byun|Yeom|Chae|Hyun|Ham")
+ROMAN_STOP = {"Dear", "Hello", "Thanks", "Thank", "From", "Seat", "Train", "Mobile", "Korail", "Seoul",
+              "Busan", "Station", "Gate", "Line", "Express", "Mister", "Miss", "Team", "Room"}
 
 # 조사는 길게 매칭될수록 앞의 '이름 후보'가 실제 명사 경계에 맞는다.
 # ('주말에도' 를 '주말'+'에도' 로 끊어야 부정사전이 걸러낼 수 있다)
@@ -152,6 +172,7 @@ _SUR = "|".join(sorted(SURNAMES, key=len, reverse=True))
 # 라벨 — 뒤에 오는 어절은 성씨 사전과 무관하게 이름으로 본다
 NAME_LABELS = (r"성명|이름|성함|예금주|수취인|신청인|민원인|담당자|담당|인솔교사|인솔자|"
                r"보호자|주문자|고객명|명찰에|승객명|접수자|신고자|예약자|탑승자|"
+               r"문의자|작성자|요청자|동반자|동행자|발신자|보낸\s*사람|"
                r"passenger\s+name|name\s+is|name")
 
 ORG_SUFFIX = r"(?:초등학교|중학교|고등학교|대학교|대학|유치원|어린이집)"
@@ -208,6 +229,8 @@ def is_name(word: str) -> bool:
     if any(c in NON_NAME_SYL for c in word[1:]):
         return False
     if word[-1] in "님씨들역":   # '고객님' 같은 호칭 덩어리 차단
+        return False
+    if re.search(r"(?:니다|습니|합니|세요|어요|아요|해요|했다|한다)$", word):   # '감사합니다 역장님'
         return False
     return True
 
@@ -362,6 +385,25 @@ RULES: List[Rule] = [
     Rule("이름", _r(r"(?<![가-힣])([가-힣]{2,5})\s*(?:" + TITLES + r")(?![가-힣])"), 70, group=1),
     Rule("이름", _r(r"(?:제|저|본인)\s*(?:이름은|이름이|성명은)?\s*([가-힣]{2,5})"
                   r"\s*(?:이라고|라고|입니다|이고|예요|이에요)"), 70, group=1),
+    # ↓ 1.4.0 — 현업 검토에서 '사람 이름 일부가 가려지지 않았다'는 지적을 받고 넣은 문맥 규칙.
+    #   호칭 뒤에 조사가 붙은 경우('○○○님이', '○○○씨가') — 예전 규칙은 호칭 바로 뒤가
+    #   한글이면 놓쳤다. 성씨 사전으로 시작하는 2~4음절만 본다.
+    Rule("이름", _r(r"(?<![가-힣])((?:" + _SUR + r")[가-힣]{1,3})\s*(?:" + HONORIFIC + r")"
+                  r"(?:" + JOSA + r")?(?![가-힣])"), 70, group=1, name="호칭+조사"),
+    #   이름 뒤에 역할어가 띄어서 오는 경우 — '○○○ 고객', '○○○ 역장님', '○○○ 드림'
+    Rule("이름", _r(r"(?<![가-힣])((?:" + _SUR + r")[가-힣]{1,3})\s+(?:" + ROLE_AFTER + r")님?(?:" + JOSA + r")?(?![가-힣])"),
+         70, group=1, name="이름+역할어"),
+    #   역할어·가족 호칭 뒤에 이름이 오는 경우 — '아들 ○○○', '승무원 ○○○', '문의자: ○○○'
+    Rule("이름", _r(r"(?:" + ROLE_BEFORE + r")\s*[:：]?\s+((?:" + _SUR + r")[가-힣]{1,3})"
+                  r"(?=\s|\(|[,.!?]|$|" + JOSA + r"|" + HONORIFIC + r")"), 70, group=1, name="역할어+이름"),
+    #   이름 뒤 괄호 나이 — '○○○(10세)'
+    Rule("이름", _r(r"(?<![가-힣])((?:" + _SUR + r")[가-힣]{1,3})\s*\(\s*(?:만\s*)?\d{1,3}\s*세"),
+         70, group=1, name="이름+나이"),
+    #   로마자 이름 — 'Hong Gildong', 'Gildong Hong'
+    Rule("영문이름", _r(r"(?<![A-Za-z])(?:" + ROMAN_SUR + r")\s+[A-Z][a-z]{1,10}(?:[- ][A-Za-z][a-z]{1,8})?(?![A-Za-z])"),
+         70, name="로마자 성+이름"),
+    Rule("영문이름", _r(r"(?<![A-Za-z])[A-Z][a-z]{2,10}(?:-[A-Za-z][a-z]{1,8})?\s+(?:" + ROMAN_SUR + r")(?![A-Za-z])"),
+         70, validator=lambda s: s.split()[0] not in ROMAN_STOP, name="로마자 이름+성"),
 
     # ===== prio 60 : 이름 — 성씨 사전 + 조사 경계 (보조 수단) =====
     # 주의: 조사는 모든 명사 뒤에 붙으므로 이 규칙만으로는 '주말에도'를 이름으로 본다.
@@ -406,7 +448,7 @@ RESIDUAL = [
     ("숫자군", _r(r"(?<![\d\-.])\d{3,4}[-\s]\d{4}(?![\d\-.])"), None),
     ("이메일흔적", _r(r"[A-Za-z0-9]+\s*@"), None),
     ("휴대전화흔적", _r(r"(?<!\d)01[016789][-.\s]?\d{3,4}"), None),
-    ("호칭앞어절", _r(r"(?<![\]\>가-힣])([가-힣]{2,5})\s*(?:고객님|귀하|님|씨)(?![가-힣])"), None),
+    ("호칭앞어절", _r(r"(?<![\]\>가-힣〓])([가-힣]{2,5})\s*(?:고객님|귀하|님|씨)(?:" + JOSA + r")?(?![가-힣])"), None),
     ("연속대문자", _r(r"(?<![A-Za-z])[A-Z]{3,}(?:\s+[A-Z]{3,})+(?![A-Za-z])"), caps_name_ok),
     # ↓ 모르는 표기를 격리로 보내기 위한 '포괄 그물'
     ("영숫자혼합토큰", _r(r"(?<![A-Za-z0-9])[A-Za-z0-9]{10,}(?![A-Za-z0-9])"), _mixed_alnum),
@@ -977,6 +1019,34 @@ def build(rnd: random.Random, base: datetime, seq: int) -> dict:
 # 서브커맨드
 # ======================================================================
 
+_XL_DT = re.compile(r"^(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*[.일]?"
+                    r"(?:\s+(?:(오전|오후|AM|PM|am|pm)\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM|am|pm))?)?$")
+
+
+def norm_date(value: str) -> str:
+    """엑셀이 화면 표시 형식으로 저장한 날짜를 'YYYY-MM-DD hh:mm:ss' 꼴로 맞춘다.
+
+    '2026/9/1 8:05', '2026.09.01', '2026. 9. 1. 오후 3:05', '2026년 9월 1일' 같은 표기는
+    parse_dt 가 읽지 못해 --date-mode hour/date/month 에서도 형식 문자열
+    ('YYYY-MM-DD hh:mm:ss')로 바뀌었다. 그러면 기간 조회·예측에서 그 행이 모두 빠진다.
+    assets/ingest.js 의 normDate 와 같은 규칙이다. 읽지 못하는 값은 그대로 둔다.
+    """
+    m = _XL_DT.match((value or "").strip())
+    if not m:
+        return value
+    y, mo, d, ap, h, mi, sec, ap2 = m.groups()
+    out = f"{y}-{int(mo):02d}-{int(d):02d}"
+    if h is None:
+        return out
+    hh = int(h)
+    ap = (ap or ap2 or "").upper()
+    if ap in ("오후", "PM") and hh < 12:
+        hh += 12
+    if ap in ("오전", "AM") and hh == 12:
+        hh = 0
+    return f"{out} {hh:02d}:{mi}:{int(sec or 0):02d}"
+
+
 def read_rows(path: str) -> List[dict]:
     """CSV 를 읽는다. 엑셀(xlsx)에서 내보낸 파일도 열 이름을 제대로 읽는다.
 
@@ -986,7 +1056,8 @@ def read_rows(path: str) -> List[dict]:
       1) UTF-8(BOM 포함)로 읽고, 틀린 바이트가 있으면 CP949 로 다시 읽는다
       2) 앞 20줄 안에서 아는 열 이름이 가장 많은 줄을 제목 행으로 본다
       3) 열 이름의 공백·줄바꿈·NBSP·ZWSP 를 지운다
-    assets/common.js 의 parseCSV 와 같은 규칙이다.
+      4) 날짜 열(등록일·접수일·처리기한·완료일)의 엑셀 표기를 맞춘다 (norm_date)
+    assets/common.js 의 parseCSV, assets/ingest.js 의 normDate 와 같은 규칙이다.
     """
     raw = open(path, "rb").read()
     try:
@@ -1014,13 +1085,17 @@ def read_rows(path: str) -> List[dict]:
     for rec in recs[best + 1:]:
         if not any(c.strip() for c in rec):
             continue                                   # 엑셀이 남기는 ',,,,' 빈 줄
-        rows.append({h: (rec[i] if i < len(rec) else "") for i, h in enumerate(head) if h})
+        row = {h: (rec[i] if i < len(rec) else "") for i, h in enumerate(head) if h}
+        for c in DATE_FIELDS_ALL:
+            if row.get(c):
+                row[c] = norm_date(row[c])
+        rows.append(row)
     return rows
 
 
 def _write_csv(path: str, cols: List[str], rows: List[dict]) -> None:
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=cols)
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")   # 격리 행의 검토사유는 격리 파일에만
         w.writeheader()
         w.writerows(rows)
 
@@ -1058,30 +1133,46 @@ def cmd_mask(args: argparse.Namespace) -> int:
     passed: List[dict] = []
     quar: List[dict] = []
     mappings: List[dict] = []
+    kinds: Dict[str, int] = {}
 
     for i, row in enumerate(rows):
         r = t.transform_row(row)
         mapping = r.pop("_mapping")
         if mapping:
             mappings.append({"행": i + 1, "접수번호": r.get("접수번호"), "mapping": mapping})
+        for k, v in json.loads(r.get("_counts") or "{}").items():
+            if k != SHIELD:
+                kinds[k] = kinds.get(k, 0) + v
         rec = {c: r.get(c, "") for c in out_cols}
-        (quar if r["_status"] == "QUARANTINE" else passed).append(rec)
+        if r["_status"] == "QUARANTINE":
+            rec["검토사유"] = r.get("_residual", "")      # 사람이 무엇을 확인해야 하는지
+            quar.append(rec)
+        else:
+            passed.append(rec)
 
     _write_csv(args.output, out_cols, passed if args.quarantine else passed + quar)
     if args.quarantine:
-        _write_csv(args.quarantine, out_cols, quar)
+        _write_csv(args.quarantine, ["검토사유"] + out_cols, quar)
     if args.mapping:
         with open(args.mapping, "w", encoding="utf-8") as f:
             for m in mappings:
                 f.write(json.dumps(m, ensure_ascii=False) + "\n")
 
     print(f"입력 {len(rows)}행 → PASS {len(passed)}행 / QUARANTINE {len(quar)}행", file=sys.stderr)
+    if kinds:
+        top = " · ".join(f"{k} {v:,}" for k, v in sorted(kinds.items(), key=lambda x: -x[1]))
+        print(f"  가린 항목         : {top}", file=sys.stderr)
     print(f"  마스킹 본문 컬럼 : {', '.join(TEXT_FIELDS)}", file=sys.stderr)
     print(f"  접수번호 모드     : {args.id_mode}", file=sys.stderr)
     print(f"  날짜 모드         : {args.date_mode}"
           f"{' (전체 날짜 컬럼)' if args.all_dates else ''}", file=sys.stderr)
     if args.mapping:
         print(f"  매핑표            : {args.mapping} — 원본과 분리·암호화 보관 필수", file=sys.stderr)
+    if args.date_mode in ("hour", "date", "month"):
+        undated = sum(1 for row in rows if (row.get("등록일") or "").strip() and parse_dt(row["등록일"]) is None)
+        if undated:
+            print(f"\n[주의] 등록일을 읽지 못한 행 {undated:,}건 — 형식 문자열로 바뀌어 기간 조회·예측에서 빠집니다. "
+                  f"원본의 날짜 표기를 확인하세요.", file=sys.stderr)
     for w in consistency_warnings(t, columns):
         print(f"\n[정합성 경고] {w}", file=sys.stderr)
     return 0
